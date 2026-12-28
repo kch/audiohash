@@ -1,0 +1,397 @@
+package audiohash_test
+
+import (
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/kch/audiohash"
+)
+
+// Fixtures are synthetic: random bytes for audio data, made-up text.
+
+// frameLen is the length of an MPEG-1 layer III frame at 128 kbit/s and
+// 44.1 kHz with no padding: 144 * 128000 / 44100.
+const frameLen = 417
+
+// frameHead is that frame's header.
+var frameHead = []byte{0xFF, 0xFB, 0x90, 0x00}
+
+// frames is n MPEG frames with random data from seed.
+func frames(seed uint64, n int) []byte {
+	r := rand.New(rand.NewPCG(seed, seed))
+	var b []byte
+	for range n {
+		f := make([]byte, frameLen)
+		copy(f, frameHead)
+		for i := 4; i < frameLen; i++ {
+			f[i] = byte(r.Uint32())
+		}
+		b = append(b, f...)
+	}
+	return b
+}
+
+// infoFrame is a LAME info frame: an MPEG frame holding an Info tag after
+// its side information, with fill as the rest of the tag (gain fields,
+// encoder version and so on).
+func infoFrame(fill byte) []byte {
+	f := make([]byte, frameLen)
+	copy(f, frameHead)
+	copy(f[4+32:], "Info")
+	for i := 4 + 32 + 4; i < 200; i++ {
+		f[i] = fill
+	}
+	return f
+}
+
+func ss(n int) []byte {
+	return []byte{byte(n >> 21 & 0x7F), byte(n >> 14 & 0x7F), byte(n >> 7 & 0x7F), byte(n & 0x7F)}
+}
+
+func frame23(id, text string) []byte {
+	body := append([]byte{0}, text...)
+	b := append([]byte(id), 0, 0, 0, 0, 0, 0)
+	binary.BigEndian.PutUint32(b[4:8], uint32(len(body)))
+	return append(b, body...)
+}
+
+func frame24(id, text string) []byte {
+	body := append([]byte{3}, text...)
+	return append(append(append([]byte(id), ss(len(body))...), 0, 0), body...)
+}
+
+func v23Tag(frames ...[]byte) []byte {
+	body := bytes.Join(frames, nil)
+	body = append(body, make([]byte, 16)...) // padding
+	return append(append([]byte("ID3\x03\x00\x00"), ss(len(body))...), body...)
+}
+
+// v24Tag is an ID3v2.4 tag at the start with padding bytes of padding.
+func v24Tag(padding int, frames ...[]byte) []byte {
+	body := append(bytes.Join(frames, nil), make([]byte, padding)...)
+	return append(append([]byte("ID3\x04\x00\x00"), ss(len(body))...), body...)
+}
+
+// v24Appended is an ID3v2.4 tag with a footer, as appended at a file's end.
+func v24Appended(frames ...[]byte) []byte {
+	body := bytes.Join(frames, nil)
+	h := append([]byte("ID3\x04\x00\x10"), ss(len(body))...)
+	f := append([]byte("3DI\x04\x00\x10"), ss(len(body))...)
+	return append(append(h, body...), f...)
+}
+
+func v1(title string) []byte {
+	b := make([]byte, 128)
+	copy(b, "TAG")
+	copy(b[3:], title)
+	b[127] = 17
+	return b
+}
+
+// apeTag is an APEv2 tag with a header and a footer.
+func apeTag(key, value string) []byte {
+	item := binary.LittleEndian.AppendUint32(nil, uint32(len(value)))
+	item = append(append(append(item, 0, 0, 0, 0), key...), 0)
+	item = append(item, value...)
+	block := func(header bool) []byte {
+		b := make([]byte, 32)
+		copy(b, "APETAGEX")
+		binary.LittleEndian.PutUint32(b[8:], 2000)
+		binary.LittleEndian.PutUint32(b[12:], uint32(len(item)+32))
+		binary.LittleEndian.PutUint32(b[16:], 1)
+		flags := uint32(1 << 31)
+		if header {
+			flags |= 1 << 29
+		}
+		binary.LittleEndian.PutUint32(b[20:], flags)
+		return b
+	}
+	return bytes.Join([][]byte{block(true), item, block(false)}, nil)
+}
+
+func lyrics3v2(title string) []byte {
+	body := "LYRICSBEGIN" + "IND00002" + "10" + fmt.Sprintf("ETT%05d%s", len(title), title)
+	return []byte(body + fmt.Sprintf("%06d", len(body)) + "LYRICS200")
+}
+
+func join(parts ...[]byte) []byte { return bytes.Join(parts, nil) }
+
+func hash(t *testing.T, file []byte) audiohash.Result {
+	t.Helper()
+	r, err := audiohash.Bytes(file, audiohash.XXH128)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// The same MPEG audio hashes the same under any tags, wherever they sit,
+// with an info frame or a different one, and with zeros or junk around
+// the frames; the flags say what was left out.
+func TestMP3TagsIgnored(t *testing.T) {
+	audio := frames(1, 60)
+	first, rest := audio[:20*frameLen], audio[20*frameLen:]
+	title := frame23("TIT2", "A Title")
+	want := hash(t, audio)
+	if want.Size != int64(len(audio)) || want.Flags != 0 || want.Format != audiohash.MP3 {
+		t.Fatalf("plain audio: %+v", want)
+	}
+	cases := []struct {
+		name  string
+		file  []byte
+		flags audiohash.Flags
+	}{
+		{"ID3v2.3", join(v23Tag(title, frame23("TPE1", "Someone")), audio), 0},
+		{"ID3v2.4 with padding", join(v24Tag(4000, frame24("TIT2", "Another")), audio), 0},
+		{"ID3v1", join(audio, v1("V1 Title")), 0},
+		{"APE", join(audio, apeTag("Title", "APE Title")), 0},
+		{"Lyrics3 and ID3v1", join(audio, lyrics3v2("Lyrics Title"), v1("V1")), 0},
+		{"appended ID3v2.4", join(audio, v24Appended(frame24("TIT2", "End"))), 0},
+		{"every kind", join(v23Tag(title), audio, apeTag("Title", "x"), lyrics3v2("y"), v24Appended(frame24("TIT2", "z")), v1("w")), 0},
+		{"mid-file tag", join(v23Tag(title), first, v23Tag(frame23("TIT2", "Second Part")), rest), audiohash.Joined},
+		{"gap zeros", join(v23Tag(title), make([]byte, 700), audio), audiohash.Gap},
+		{"junk at the start", join([]byte("junk junk"), audio), audiohash.Gap},
+		{"zeros before ID3v1", join(audio, make([]byte, 300), v1("T")), audiohash.Junk},
+		{"junk between frames", join(first, []byte("\x00\x00JUNK"), rest), audiohash.Junk},
+		{"info frame", join(v23Tag(title), infoFrame(1), audio), 0},
+		{"another info frame", join(infoFrame(2), audio), 0},
+		{"cut last frame", join(audio, frameHead, make([]byte, 100), v1("T")), audiohash.Truncated},
+	}
+	for _, c := range cases {
+		got := hash(t, c.file)
+		if got.Digest != want.Digest || got.Size != want.Size {
+			t.Errorf("%s: %v %d, want %v %d (ranges %v)", c.name, got.Digest, got.Size, want.Digest, want.Size, got.Ranges)
+		}
+		if got.Flags != c.flags {
+			t.Errorf("%s: flags %v, want %v", c.name, got.Flags, c.flags)
+		}
+	}
+}
+
+// Different audio hashes differently: one byte changed, a frame missing,
+// a frame added.
+func TestMP3AudioCounts(t *testing.T) {
+	audio := frames(1, 60)
+	want := hash(t, audio)
+	changed := bytes.Clone(audio)
+	changed[30*frameLen+100] ^= 1
+	for name, file := range map[string][]byte{
+		"one byte":     changed,
+		"a frame less": audio[:59*frameLen],
+		"a frame more": join(audio, frames(2, 1)),
+		"other audio":  frames(3, 60),
+	} {
+		if got := hash(t, file); got.Digest == want.Digest {
+			t.Errorf("%s: same digest", name)
+		}
+	}
+}
+
+// A run of bytes that only looks like one frame header, in junk before
+// the audio, isn't taken for the audio's start.
+func TestFalseSyncSkipped(t *testing.T) {
+	audio := frames(1, 30)
+	junk := append([]byte{0xFF, 0xFB, 0x90, 0x00}, make([]byte, 50)...)
+	got := hash(t, join(v23Tag(frame23("TIT2", "T")), junk, audio))
+	if want := hash(t, audio); got.Digest != want.Digest || !got.Flags.Has(audiohash.Gap) {
+		t.Errorf("got %+v, want %v", got, want.Digest)
+	}
+}
+
+func box(kind string, body ...[]byte) []byte {
+	b := bytes.Join(body, nil)
+	return append(binary.BigEndian.AppendUint32(nil, uint32(8+len(b))), append([]byte(kind), b...)...)
+}
+
+// An MP4 file's audio is its mdat payload, wherever the moov box sits and
+// however big its tags are.
+func TestMP4(t *testing.T) {
+	ftyp := box("ftyp", []byte("M4A \x00\x00\x00\x00"))
+	audio := frames(5, 10)
+	moov := func(title string) []byte {
+		return box("moov", box("mvhd", make([]byte, 100)), box("udta", box("meta", make([]byte, 4), box("ilst", box("\xa9nam", box("data", make([]byte, 8), []byte(title)))))))
+	}
+	want := hash(t, join(ftyp, moov("A"), box("mdat", audio)))
+	if want.Format != audiohash.MP4 || want.Size != int64(len(audio)) {
+		t.Fatalf("%+v", want)
+	}
+	for name, file := range map[string][]byte{
+		"longer title": join(ftyp, moov("A much longer title"), box("free", make([]byte, 64)), box("mdat", audio)),
+		"moov last":    join(ftyp, box("mdat", audio), moov("B")),
+		"two mdats":    join(ftyp, moov("C"), box("mdat", audio[:1000]), box("mdat", audio[1000:])),
+		"ID3v1 after":  join(ftyp, moov("D"), box("mdat", audio), v1("T")),
+	} {
+		if got := hash(t, file); got.Digest != want.Digest {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+	if got := hash(t, join(ftyp, moov("A"), box("mdat", frames(6, 10)))); got.Digest == want.Digest {
+		t.Errorf("other audio: same digest")
+	}
+	if got := hash(t, join(ftyp, moov("A"))); !got.Flags.Has(audiohash.NoAudio) {
+		t.Errorf("no mdat: flags %v", got.Flags)
+	}
+}
+
+func flacBlock(kind byte, last bool, body []byte) []byte {
+	if last {
+		kind |= 0x80
+	}
+	return append([]byte{kind, byte(len(body) >> 16), byte(len(body) >> 8), byte(len(body))}, body...)
+}
+
+// A FLAC file's audio is everything after its metadata blocks but tags.
+func TestFLAC(t *testing.T) {
+	audio := frames(7, 10)
+	streaminfo := flacBlock(0, false, make([]byte, 34))
+	comment := func(s string, last bool) []byte { return flacBlock(4, last, []byte(s)) }
+	want := hash(t, join([]byte("fLaC"), streaminfo, comment("TITLE=A", true), audio))
+	if want.Format != audiohash.FLAC || want.Size != int64(len(audio)) {
+		t.Fatalf("%+v", want)
+	}
+	for name, file := range map[string][]byte{
+		"padding":   join([]byte("fLaC"), streaminfo, comment("TITLE=Longer", false), flacBlock(1, true, make([]byte, 8192)), audio),
+		"ID3 first": join(v23Tag(frame23("TIT2", "T")), []byte("fLaC"), streaminfo, comment("TITLE=A", true), audio),
+		"ID3v1":     join([]byte("fLaC"), streaminfo, comment("TITLE=A", true), audio, v1("T")),
+	} {
+		if got := hash(t, file); got.Digest != want.Digest {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+}
+
+// chunk is a RIFF or AIFF chunk, padded to an even length.
+func chunk(order binary.AppendByteOrder, id string, body []byte) []byte {
+	b := append(append([]byte(id), order.AppendUint32(nil, uint32(len(body)))...), body...)
+	if len(body)%2 == 1 {
+		b = append(b, 0)
+	}
+	return b
+}
+
+// A WAV or AIFF file's audio is its sample data, whatever other chunks,
+// tags among them, it holds.
+func TestWAVAndAIFF(t *testing.T) {
+	le, be := binary.LittleEndian, binary.BigEndian
+	samples := frames(9, 4)
+	riff := func(chunks ...[]byte) []byte {
+		return chunk(le, "RIFF", join(append([][]byte{[]byte("WAVE")}, chunks...)...))
+	}
+	form := func(chunks ...[]byte) []byte {
+		return chunk(be, "FORM", join(append([][]byte{[]byte("AIFF")}, chunks...)...))
+	}
+	id3 := v23Tag(frame23("TIT2", "T"))
+
+	fmtChunk := chunk(le, "fmt ", make([]byte, 16))
+	w := hash(t, riff(fmtChunk, chunk(le, "data", samples)))
+	tagged := riff(fmtChunk, chunk(le, "LIST", []byte("INFOINAM\x05\x00\x00\x00Name\x00")), chunk(le, "data", samples), chunk(le, "id3 ", id3))
+	if got := hash(t, tagged); got.Digest != w.Digest || w.Format != audiohash.WAV || w.Size != int64(len(samples)) {
+		t.Errorf("WAV: %+v, want %+v", got, w)
+	}
+	comm := chunk(be, "COMM", make([]byte, 18))
+	ssnd := chunk(be, "SSND", append(make([]byte, 8), samples...))
+	a := hash(t, form(comm, ssnd))
+	if got := hash(t, form(comm, chunk(be, "ID3 ", id3), ssnd)); got.Digest != a.Digest || a.Format != audiohash.AIFF || a.Size != int64(len(samples)) {
+		t.Errorf("AIFF: %+v, want %+v", got, a)
+	}
+	if a.Digest != w.Digest {
+		t.Errorf("the same samples in WAV and AIFF: %v and %v", w.Digest, a.Digest)
+	}
+}
+
+// A file in no format read is an error; a file of tags alone has no audio.
+func TestUnknownAndEmpty(t *testing.T) {
+	if _, err := audiohash.Bytes(join([]byte("OggS"), make([]byte, 5000)), audiohash.XXH128); !errors.Is(err, audiohash.ErrUnknownFormat) {
+		t.Errorf("Ogg: %v", err)
+	}
+	for name, file := range map[string][]byte{"tags alone": join(v23Tag(frame23("TIT2", "T")), v1("T")), "empty": nil} {
+		r, err := audiohash.Bytes(file, audiohash.XXH128)
+		if err != nil || !r.Flags.Has(audiohash.NoAudio) || r.Size != 0 {
+			t.Errorf("%s: %+v %v", name, r, err)
+		}
+	}
+}
+
+// Each algorithm's hex is what its command-line tool prints for the same
+// bytes: a file with no tags and no info frame is all audio.
+func TestMatchesSumTools(t *testing.T) {
+	audio := frames(11, 40)
+	path := filepath.Join(t.TempDir(), "a.mp3")
+	if err := os.WriteFile(path, audio, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		alg  audiohash.Algorithm
+		tool []string
+	}{
+		{audiohash.XXH128, []string{"xxh128sum"}},
+		{audiohash.SHA256, []string{"shasum", "-a", "256"}},
+	} {
+		r, err := audiohash.File(path, c.alg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := r.Digest.String(); !strings.HasPrefix(got, c.alg.String()+":") || len(r.Digest.Bytes()) != c.alg.Size() {
+			t.Errorf("%v: digest %s", c.alg, got)
+		}
+		if _, err := exec.LookPath(c.tool[0]); err != nil {
+			t.Logf("%s not installed", c.tool[0])
+			continue
+		}
+		out, err := exec.Command(c.tool[0], append(c.tool[1:], path)...).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want, _, _ := strings.Cut(string(out), " "); r.Digest.Hex() != want {
+			t.Errorf("%v: %s, %s prints %s", c.alg, r.Digest.Hex(), c.tool[0], want)
+		}
+	}
+}
+
+// Digests of different algorithms never compare equal, and the names
+// parse back.
+func TestAlgorithms(t *testing.T) {
+	a, _ := audiohash.Bytes(nil, audiohash.XXH128)
+	b, _ := audiohash.Bytes(nil, audiohash.SHA256)
+	if a.Digest == b.Digest || a.Digest.Algorithm() != audiohash.XXH128 || b.Digest.Algorithm() != audiohash.SHA256 {
+		t.Errorf("%v %v", a.Digest, b.Digest)
+	}
+	for _, alg := range []audiohash.Algorithm{audiohash.XXH128, audiohash.SHA256} {
+		if got, err := audiohash.ParseAlgorithm(alg.String()); got != alg || err != nil {
+			t.Errorf("%v: %v %v", alg, got, err)
+		}
+	}
+	if _, err := audiohash.ParseAlgorithm("md5"); err == nil {
+		t.Errorf("md5 parsed")
+	}
+	if _, err := audiohash.Bytes(nil, audiohash.Algorithm(9)); err == nil {
+		t.Errorf("algorithm 9 hashed")
+	}
+}
+
+// File refuses what isn't a regular file, and names the path in errors.
+func TestFileErrors(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := audiohash.File(dir, audiohash.XXH128); !errors.Is(err, audiohash.ErrNotRegular) {
+		t.Errorf("directory: %v", err)
+	}
+	missing := filepath.Join(dir, "missing.mp3")
+	if _, err := audiohash.File(missing, audiohash.XXH128); err == nil || !strings.Contains(err.Error(), missing) {
+		t.Errorf("missing: %v", err)
+	}
+	ogg := filepath.Join(dir, "a.ogg")
+	if err := os.WriteFile(ogg, join([]byte("OggS"), make([]byte, 100)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := audiohash.File(ogg, audiohash.XXH128); !errors.Is(err, audiohash.ErrUnknownFormat) || !strings.Contains(err.Error(), ogg) {
+		t.Errorf("ogg: %v", err)
+	}
+}
