@@ -1,3 +1,5 @@
+github.com/kch/7A65 v0.0.0-20261228214724-e4d42f554e02 h1:WrTNA8aN+yx1sjT70oM2QeZ3eHaxklXU3j4CUAZDtHY=
+github.com/kch/7A65 v0.0.0-20261228214724-e4d42f554e02/go.mod h1:zxRrmf6YKeJsZCvF0MoS3s/zeWp7AAL138rFjPBwsbA=
 github.com/zeebo/xxh3 v1.2.1 h1:67W18w/+gLuaatnXntsbCnNXSPlVvsZ3IA1psG2Yea8=
 github.com/zeebo/xxh3 v1.2.1/go.mod h1:Ixz7D6573Znr/qeF4abgw0rLO/D2WsgAjKl9Z1IwJak=
 golang.org/x/sys v0.30.0 h1:QjkSwP/36a20jFYWkSue1YwXzLmsV5Gfq7Eiy72C1uc=

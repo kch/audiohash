@@ -57,9 +57,9 @@ it; every pair that differed there was a different encode.
 ## The 7A65 dependency
 
 The tag regions come from the package `github.com/kch/7A65/regions`, the
-region finder of the `tags` reader, plain Go with no Roc. `go.mod` points
-it at a local checkout with a `replace` directive until 7A65 has a pushed
-version to require.
+region finder of the `tags` reader, plain Go with no Roc. `go.mod`
+requires a commit of 7A65; to work on both at once, add
+`replace github.com/kch/7A65 => ../7A65` locally and don't commit it.
 
 ## Building and testing
 
