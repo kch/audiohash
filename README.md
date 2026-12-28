@@ -39,13 +39,21 @@ when one can't be opened, 74 when reading one fails, 64 for bad usage.
 
 ## Flags
 
-- `joined`: an ID3v2 tag in the middle of the audio, as files joined end to
-  end have
-- `gap`: bytes before the first MPEG frame after a tag were left out
-- `junk`: bytes between or after MPEG frames that aren't frames were left
-  out, or an MP4 file has a broken box
-- `truncated`: the last frame, or the audio chunk, runs past the end
-- `no-audio`: nothing was left to hash
+Flags never change the hash: two files with the same hash have the same
+audio, whatever their flags. They say what audiohash had to step over to
+find the audio, which tells you something about the file itself.
+
+| Flag | What it found | What it usually means |
+|---|---|---|
+| `gap` | bytes between a tag and the first MPEG frame | padding or junk a tagger left; harmless |
+| `junk` | bytes between or after the frames that aren't frames, or a broken MP4 box | leftovers, harmless when few; damage when the file is full of them |
+| `truncated` | the last frame or audio chunk runs past the end of the file | for MP3, often just a cut last frame, milliseconds; for MP4, WAV and AIFF, or a big gap in length, an interrupted download or copy |
+| `joined` | an ID3v2 tag in the middle of the audio | two files glued end to end: one file, two tracks |
+| `no-audio` | nothing left once the tags are out | a file of tags only |
+
+To list the files worth a look:
+
+    fd -e mp3 | audiohash | awk -F'\t' '$3 ~ /truncated|joined|no-audio/'
 
 ## What it can't catch
 
