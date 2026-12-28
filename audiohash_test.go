@@ -452,6 +452,41 @@ func TestChunkOverrun(t *testing.T) {
 	}
 }
 
+// An RF64 file is a WAV file whose sizes are in its ds64 chunk.
+func TestRF64(t *testing.T) {
+	le := binary.LittleEndian
+	samples := frames(9, 4)
+	fmtChunk := chunk(le, "fmt ", make([]byte, 16))
+	w := hash(t, chunk(le, "RIFF", join([]byte("WAVE"), fmtChunk, chunk(le, "data", samples))))
+	ds64 := chunk(le, "ds64", join(le.AppendUint64(nil, 0), le.AppendUint64(nil, uint64(len(samples))), make([]byte, 12)))
+	data := join([]byte("data\xff\xff\xff\xff"), samples)
+	rf64 := join([]byte("RF64\xff\xff\xff\xffWAVE"), ds64, fmtChunk, data, chunk(le, "LIST", []byte("INFO")))
+	if got := hash(t, rf64); got.Digest != w.Digest || got.Format != audiohash.WAV || got.Flags != 0 {
+		t.Errorf("RF64: %+v, want %v", got, w.Digest)
+	}
+}
+
+// Containers of other formats are unknown, even holding MPEG frames, as
+// video files with an MP3 sound track do.
+func TestForeignContainers(t *testing.T) {
+	le := binary.LittleEndian
+	audio := frames(1, 30)
+	for name, file := range map[string][]byte{
+		"AVI":      chunk(le, "RIFF", join([]byte("AVI "), chunk(le, "movi", audio))),
+		"RF64 AVI": join([]byte("RF64\xff\xff\xff\xffAVI "), audio),
+		"Wave64":   join([]byte("riff\x2e\x91\xcf\x11\xa5\xd6\x28\xdb\x04\xc1\x00\x00"), make([]byte, 24), audio),
+		"Ogg":      join([]byte("OggS\x00\x02"), make([]byte, 22), audio),
+		"Matroska": join([]byte("\x1a\x45\xdf\xa3\x9f"), make([]byte, 31), audio),
+		"ASF":      join([]byte("\x30\x26\xb2\x75\x8e\x66\xcf\x11\xa6\xd9\x00\xaa\x00\x62\xce\x6c"), make([]byte, 14), audio),
+		"8SVX":     join([]byte("FORM\x00\x00\x30\x008SVX"), audio),
+		"ID3, AVI": join(v23Tag(frame23("TIT2", "T")), chunk(le, "RIFF", join([]byte("AVI "), audio))),
+	} {
+		if r, err := audiohash.Bytes(file, audiohash.XXH128); !errors.Is(err, audiohash.ErrUnknownFormat) {
+			t.Errorf("%s: %+v %v", name, r, err)
+		}
+	}
+}
+
 // An info frame is left out wherever it sits: two streams joined end to
 // end hash the same with a tag between them or with nothing, and a join
 // shows as joined only with audio on both sides of it.

@@ -5,8 +5,11 @@ copies of a file that differ only in their tags hash the same: retagged in
 iTunes, a new cover, more padding, an ID3v1 tag added at the end. It finds
 duplicates that a whole-file checksum misses.
 
-It reads MP3, MP4 (m4a, m4b, m4p), FLAC, WAV and AIFF, and never writes to
-the files it reads.
+It reads MP3, MP4 (m4a, m4b, m4p), FLAC, WAV (RF64 and BW64 too) and AIFF,
+and never writes to the files it reads. Files in other containers are an
+"unknown audio format" error, even when MPEG frames sit inside them, as in
+a video with an MP3 sound track: AVI and other RIFF types, Sony Wave64,
+Ogg, Matroska and WebM, ASF (WMA, WMV), and FORM files other than AIFF.
 
     $ audiohash song.mp3 "copy of song.mp3"
     xxh128:601984cdb1fbdb6200d6a6de046d0a50	6362801	-	song.mp3

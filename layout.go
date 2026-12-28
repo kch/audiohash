@@ -40,11 +40,29 @@ func layoutOf(b []byte) (layout, error) {
 	case at(start+4, "ftyp"):
 		return mp4Layout(b, start, tail)
 	case at(start, "RIFF") && at(start+8, "WAVE"):
-		return chunkLayout(b, start, tail, WAV), nil
+		return chunkLayout(b, start, tail, WAV, false), nil
+	case (at(start, "RF64") || at(start, "BW64")) && at(start+8, "WAVE"):
+		return chunkLayout(b, start, tail, WAV, true), nil
 	case at(start, "FORM") && (at(start+8, "AIFF") || at(start+8, "AIFC")):
-		return chunkLayout(b, start, tail, AIFF), nil
+		return chunkLayout(b, start, tail, AIFF, false), nil
+	case slices.ContainsFunc(foreign, func(m string) bool { return at(start, m) }):
+		return layout{}, ErrUnknownFormat
 	}
 	return tagged(rd, b, tags, 0, MP3)
+}
+
+// foreign is the magic of containers that hold something other than the
+// formats read, or that hold one in a way this package doesn't walk:
+// RIFF and FORM files of other types (AVI among them) and RF64 or BW64
+// files that aren't WAVE, Sony Wave64, Ogg, Matroska and WebM (EBML),
+// ASF (WMA and WMV). Video files with an MP3 sound track hold chains of
+// valid MPEG headers; walked as MP3 they would hash their video too.
+var foreign = []string{
+	"RIFF", "RF64", "BW64", "FORM",
+	"riff\x2e\x91\xcf\x11\xa5\xd6\x28\xdb\x04\xc1\x00\x00",
+	"OggS",
+	"\x1a\x45\xdf\xa3",
+	"\x30\x26\xb2\x75\x8e\x66\xcf\x11\xa6\xd9\x00\xaa\x00\x62\xce\x6c",
 }
 
 // afterLeading is where the tags at the start of a file end: the end of
@@ -225,10 +243,11 @@ func (l layout) with(f Flags) layout {
 // AIFF file's SSND chunk, the first one, walking the chunks from start.
 // WAVE sizes are little-endian, AIFF's big-endian; chunks are padded to
 // an even length. An SSND chunk's data starts after an offset and a block
-// size, and the offset more. The sample data stops at tail, where the
-// tags at the end of the file start: a chunk that runs past it is cut
-// there.
-func chunkLayout(b []byte, start, tail int64, f Format) layout {
+// size, and the offset more. In an RF64 or BW64 file (EBU Tech 3306) a
+// data chunk size of 0xFFFFFFFF stands for the 64-bit size in the ds64
+// chunk before it. The sample data stops at tail, where the tags at the
+// end of the file start: a chunk that runs past it is cut there.
+func chunkLayout(b []byte, start, tail int64, f Format, rf64 bool) layout {
 	l := layout{format: f}
 	size := int64(len(b))
 	u32 := binary.BigEndian.Uint32
@@ -237,12 +256,22 @@ func chunkLayout(b []byte, start, tail int64, f Format) layout {
 		u32, want = binary.LittleEndian.Uint32, "data"
 	}
 	const formHeader, chunkHeader = 12, 8
+	// ds64 holds the RIFF size, then the data size, 64 bits each.
+	const ds64Data, ds64Min = 8, 16
+	dataSize := int64(-1)
 	for off := start + formHeader; off+chunkHeader <= size; {
 		n := int64(u32(b[off+4:]))
 		data := off + chunkHeader
-		if string(b[off:off+4]) != want {
+		id := string(b[off : off+4])
+		if rf64 && id == "ds64" && n >= ds64Min && data+ds64Min <= size {
+			dataSize = int64(min(binary.LittleEndian.Uint64(b[data+ds64Data:]), uint64(size)))
+		}
+		if id != want {
 			off = data + n + n&1
 			continue
+		}
+		if rf64 && n == 0xFFFFFFFF && dataSize >= 0 {
+			n = dataSize
 		}
 		end := data + n
 		if end > tail {

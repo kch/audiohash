@@ -39,8 +39,11 @@ rules for changing it.
 
 1. `regions.FindWith` from 7A65 finds the tag regions.
 2. The bytes after the tags at the start pick the format: a FLAC metadata
-   region, `ftyp` (MP4), `RIFF`/`WAVE`, `FORM`/`AIFF` or `AIFC`, else MPEG
-   audio.
+   region, `ftyp` (MP4), `RIFF`, `RF64` or `BW64` with `WAVE`, `FORM` with
+   `AIFF` or `AIFC`. The magic of other containers (`foreign` in
+   `layout.go`: other RIFF and FORM types, Wave64, Ogg, EBML, ASF) is
+   `ErrUnknownFormat`, since video files hold chains of MPEG headers.
+   Anything else is taken for MPEG audio.
 3. MP3 and FLAC: `regions.MidTags` adds tags in the middle (it reads the
    whole file); the audio is what no region covers. For MP3 each stretch is
    walked frame by frame: a sync found by searching counts only when three
@@ -60,7 +63,7 @@ rules for changing it.
    stretch is kept whole.
 5. MP4: every top-level `mdat` box's payload; a broken box before the first
    `mdat` is `ErrDamaged`. WAV, AIFF: the first sample data chunk, cut where
-   the tags at the end start.
+   the tags at the end start; RF64 takes the data size from `ds64`.
 6. Nothing left to hash is `ErrNoAudio`, never a digest.
 
 The info frame is left out rather than hashed with fields zeroed: it holds

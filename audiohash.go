@@ -199,7 +199,9 @@ type Result struct {
 }
 
 // ErrUnknownFormat is returned for a file that is none of the formats
-// read: no MPEG frames, no MP4, FLAC, WAV or AIFF structure.
+// read: no MPEG frames, no MP4, FLAC, WAV or AIFF structure, or a
+// container known to hold something else (Ogg, Matroska, AVI, ASF, Wave64)
+// even when MPEG frames sit inside it.
 var ErrUnknownFormat = errors.New("unknown audio format")
 
 // ErrNoAudio is returned for a file in a format read that holds no audio
