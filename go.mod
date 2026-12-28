@@ -9,4 +9,4 @@ require (
 
 require golang.org/x/sys v0.30.0 // indirect
 
-replace github.com/kch/7A65 => ../7A65-regions
+replace github.com/kch/7A65 => ../7A65
