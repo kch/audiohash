@@ -1,0 +1,36 @@
+#!/bin/sh
+# Checks a commit message against the rules in AGENTS.md, "Commits": the
+# subject is "area[, area]: summary", lowercase, with no period at the
+# end, and no body line is over 72 columns but the Co-Authored-By trailer
+# and lines that are only a URL. fixup!, squash! and amend! subjects pass.
+
+msg=$(sed -e '/^# -* >8 -*$/,$d' -e '/^#/d' "$1")
+subject=$(printf '%s\n' "$msg" | sed -n 1p)
+
+case $subject in
+fixup!* | squash!* | amend!*) exit 0 ;;
+esac
+
+fail() {
+	printf 'commit-msg: %s\n\n' "$1" >&2
+	cat >&2 <<'RULE'
+The rule (AGENTS.md, "Commits"):
+  subject  area[, area]: summary
+           area: a package path in the module (regions, cmd/audiohash),
+           a top-level directory (doc) or all; lowercase
+           summary: lowercase, imperative, no period at the end
+  body     lines of 72 columns at most; the Co-Authored-By trailer and
+           lines that are only a URL may run longer
+RULE
+	exit 1
+}
+
+area='[a-z0-9][a-z0-9._/-]*'
+printf '%s\n' "$subject" | grep -Eq "^$area(, $area)*: [a-z0-9](.*[^.])?\$" ||
+	fail "subject \"$subject\" doesn't match"
+
+long=$(printf '%s\n' "$msg" | sed 1d |
+	grep -Ev '^Co-Authored-By: |^[[:space:]]*<?https?://[^[:space:]]*>?[[:space:]]*$' |
+	awk 'length($0) > 72' | sed -n 1p)
+[ -z "$long" ] || fail "body line over 72 columns: \"$long\""
+exit 0
