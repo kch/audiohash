@@ -22,6 +22,12 @@ arguments it reads a list from stdin, one per line or NUL-separated:
 `-j N` reads N files at once (8 by default). The hex after the prefix is what
 `xxh128sum` or `shasum -a 256` print for the audio bytes alone.
 
+A path that holds a tab, a newline or a carriage return, or that starts
+with a double quote, would break its line, so it is printed quoted the way
+Go quotes a string (`"a\tb.mp3"`, with `\"` and `\\` escaped too);
+Go's `strconv.Unquote` gives the path back. Every other path is printed as
+it is, and never starts with a quote.
+
 A file with no audio has no hash: an empty file, a file of tags alone, an
 MP4 file with no `mdat` box, a WAV or AIFF file with no sample data, a FLAC
 file of metadata alone. A hash of nothing would make all of them equal, so
@@ -30,9 +36,12 @@ each is an error, "no audio".
 Errors go to stderr, and the other files are still read. The exit status is
 0 when every file was hashed, 1 when a file holds no audio, 65 when one is
 in no format it reads or its structure is broken before any audio, 66 when
-one can't be opened, 74 when reading one fails, 64 for bad usage. When
-several things go wrong, the most serious wins, in the reverse of that
-order.
+one can't be opened, 74 when reading one or writing the output fails, 64
+for bad usage. When several things go wrong, the most serious wins, in the
+reverse of that order. A list on stdin is read whenever stdin isn't a
+terminal, so `audiohash </dev/null` reads an empty list and exits 0. With
+`-0` the list is NUL-separated and each path is taken whole; a list of
+lines drops a CRLF line end's carriage return.
 
 ## What counts as audio
 

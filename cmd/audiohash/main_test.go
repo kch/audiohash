@@ -2,8 +2,12 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -77,6 +81,83 @@ func TestRun(t *testing.T) {
 	}
 	if code := run(nil, strings.NewReader(""), &out, &errs); code != 0 {
 		t.Errorf("empty list: exit %d", code)
+	}
+}
+
+// TestMain runs the command itself when the test binary is started as it,
+// so a test can give it a real stdin.
+func TestMain(m *testing.M) {
+	if os.Getenv("AUDIOHASH_RUN_MAIN") == "1" {
+		main()
+	}
+	os.Exit(m.Run())
+}
+
+// Stdin that isn't a terminal is a file list, even a device: /dev/null
+// is an empty list, not a missing one.
+func TestDevNullStdin(t *testing.T) {
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer null.Close()
+	cmd := exec.Command(os.Args[0])
+	cmd.Env = append(os.Environ(), "AUDIOHASH_RUN_MAIN=1")
+	cmd.Stdin = null
+	out, err := cmd.CombinedOutput()
+	if err != nil || len(out) > 0 {
+		t.Errorf("%v: %q", err, out)
+	}
+}
+
+// A NUL-separated list keeps every byte of a path; a list of lines drops
+// the carriage return of CRLF line ends.
+func TestPathList(t *testing.T) {
+	if got := pathList([]byte("a\r\x00b\x00"), true); !slices.Equal(got, []string{"a\r", "b"}) {
+		t.Errorf("NUL-separated: %q", got)
+	}
+	if got := pathList([]byte("a\r\nb\n"), false); !slices.Equal(got, []string{"a", "b"}) {
+		t.Errorf("lines: %q", got)
+	}
+}
+
+// A path that would break the line it ends is printed quoted.
+func TestPathField(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"a\tb.mp3", "a\nb.mp3", `"q.mp3`, "plain \\ name.mp3"} {
+		p := write(t, dir, name, mp3(3, 1))
+		var out, errs bytes.Buffer
+		if code := run([]string{p}, nil, &out, &errs); code != 0 {
+			t.Fatalf("%q: exit %d %s", name, code, errs.String())
+		}
+		line := strings.TrimSuffix(out.String(), "\n")
+		fields := strings.SplitN(line, "\t", 4)
+		if strings.Count(out.String(), "\n") != 1 || len(fields) != 4 {
+			t.Fatalf("%q: %q", name, out.String())
+		}
+		got := fields[3]
+		if strings.HasPrefix(got, `"`) {
+			var err error
+			if got, err = strconv.Unquote(got); err != nil {
+				t.Fatalf("%q: %v", fields[3], err)
+			}
+		}
+		if got != p {
+			t.Errorf("%q: printed %q", name, fields[3])
+		}
+	}
+}
+
+type failWriter struct{}
+
+func (failWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }
+
+// An output that can't be written is an I/O error.
+func TestWriteError(t *testing.T) {
+	p := write(t, t.TempDir(), "a.mp3", mp3(3, 1))
+	var errs bytes.Buffer
+	if code := run([]string{p}, nil, failWriter{}, &errs); code != exitIOErr || !strings.Contains(errs.String(), "disk full") {
+		t.Errorf("exit %d, %q", code, errs.String())
 	}
 }
 

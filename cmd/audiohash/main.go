@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/kch/audiohash"
+	"golang.org/x/term"
 )
 
 const usage = `usage: audiohash [-a xxh128|sha256] [-j N] [-0] [FILE...]
@@ -27,7 +28,9 @@ files, never changes them.
 Prints one line per file, tab-separated: the hash with its algorithm as a
 prefix (xxh128:<hex>), the number of audio bytes hashed, flags (comma-
 separated, or -) and the path. The hex is what xxh128sum or shasum -a 256
-print for the audio bytes alone.
+print for the audio bytes alone. A path holding a tab, a newline or a
+carriage return, or starting with a double quote, is printed quoted, in
+Go's syntax, with those escaped.
 
 Flags:
   joined     a tag or an info frame in the middle of the audio, as in
@@ -47,8 +50,8 @@ NUL-separated: fd -e mp3 | audiohash, or fd -0 -e mp3 | audiohash.
 Errors go to stderr, one line per file, and the rest are still read.
 Exit status: 0 when every file was hashed, 1 when one holds no audio
 (tags alone, empty), 65 when one is in no format read or its structure
-is broken, 66 when one can't be opened, 74 when reading one fails, 64
-for bad usage; the most serious wins.
+is broken, 66 when one can't be opened, 74 when reading one or writing
+the output fails, 64 for bad usage; the most serious wins.
 `
 
 // Exit statuses: the BSD sysexits values, and 1 for a file with no audio,
@@ -60,12 +63,14 @@ const (
 	exitUsage   = 64 // bad arguments
 	exitDataErr = 65 // a file in no format read, or with a broken structure
 	exitNoInput = 66 // a file can't be opened: missing, no permission, not a regular file
-	exitIOErr   = 74 // reading a file failed
+	exitIOErr   = 74 // reading a file or writing the output failed
 )
 
 func main() {
+	// Stdin holds a file list unless it is a terminal: a pipe, a file, or
+	// a device such as /dev/null, which is an empty list.
 	var in io.Reader
-	if st, err := os.Stdin.Stat(); err == nil && st.Mode()&os.ModeCharDevice == 0 {
+	if !term.IsTerminal(int(os.Stdin.Fd())) {
 		in = os.Stdin
 	}
 	os.Exit(run(os.Args[1:], in, os.Stdout, os.Stderr))
@@ -136,9 +141,23 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			status = worse(status, exitFor(r.err))
 			continue
 		}
-		fmt.Fprintf(stdout, "%s\t%d\t%s\t%s\n", r.res.Digest, r.res.Size, r.res.Flags, files[i])
+		if _, err := fmt.Fprintf(stdout, "%s\t%d\t%s\t%s\n", r.res.Digest, r.res.Size, r.res.Flags, pathField(files[i])); err != nil {
+			fmt.Fprintf(stderr, "audiohash: writing the output: %v\n", err)
+			return worse(status, exitIOErr)
+		}
 	}
 	return status
+}
+
+// pathField is a path as the last field of an output line: as it is,
+// unless it holds a byte that would end the field or the line, or starts
+// with the double quote that marks a quoted path. Then it is quoted as Go
+// quotes a string, which strconv.Unquote reverses.
+func pathField(p string) string {
+	if strings.ContainsAny(p, "\t\n\r") || strings.HasPrefix(p, `"`) {
+		return strconv.Quote(p)
+	}
+	return p
 }
 
 // exitFor is the exit status an error from audiohash.File calls for.
@@ -155,9 +174,9 @@ func exitFor(err error) int {
 	return exitIOErr
 }
 
-// worse is the more serious of two exit statuses: a read error over a
-// file that couldn't be opened over a file in no known format over a file
-// with no audio.
+// worse is the more serious of two exit statuses: a read or write error
+// over a file that couldn't be opened over a file in no known format over
+// a file with no audio.
 func worse(a, b int) int {
 	rank := map[int]int{exitOK: 0, exitNoAudio: 1, exitDataErr: 2, exitNoInput: 3, exitIOErr: 4}
 	if rank[b] > rank[a] {
@@ -167,16 +186,17 @@ func worse(a, b int) int {
 }
 
 // pathList splits a file list: on NUL bytes when it holds any (a path
-// can't contain one) or when nul is set, else on newlines. Empty entries
-// are dropped.
+// can't contain one) or when nul is set, else on newlines, dropping the
+// carriage return of a CRLF line end. A NUL-separated path is taken as
+// it is, a trailing carriage return included. Empty entries are dropped.
 func pathList(b []byte, nul bool) []string {
-	sep := "\n"
+	sep, cr := "\n", "\r"
 	if nul || bytes.IndexByte(b, 0) >= 0 {
-		sep = "\x00"
+		sep, cr = "\x00", ""
 	}
 	var out []string
 	for _, p := range strings.Split(string(b), sep) {
-		if p = strings.TrimSuffix(p, "\r"); p != "" {
+		if p = strings.TrimSuffix(p, cr); p != "" {
 			out = append(out, p)
 		}
 	}
