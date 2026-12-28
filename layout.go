@@ -35,13 +35,14 @@ func layoutOf(b []byte) (layout, error) {
 	at := func(off int64, s string) bool {
 		return off >= 0 && off+int64(len(s)) <= size && string(b[off:off+int64(len(s))]) == s
 	}
+	tail := tailStart(tags, start, size)
 	switch {
 	case at(start+4, "ftyp"):
-		return mp4Layout(b, start, tailStart(tags, start, size))
+		return mp4Layout(b, start, tail)
 	case at(start, "RIFF") && at(start+8, "WAVE"):
-		return chunkLayout(b, start, WAV), nil
+		return chunkLayout(b, start, tail, WAV), nil
 	case at(start, "FORM") && (at(start+8, "AIFF") || at(start+8, "AIFC")):
-		return chunkLayout(b, start, AIFF), nil
+		return chunkLayout(b, start, tail, AIFF), nil
 	}
 	return tagged(rd, b, tags, 0, MP3)
 }
@@ -205,8 +206,10 @@ func (l layout) with(f Flags) layout {
 // AIFF file's SSND chunk, the first one, walking the chunks from start.
 // WAVE sizes are little-endian, AIFF's big-endian; chunks are padded to
 // an even length. An SSND chunk's data starts after an offset and a block
-// size, and the offset more.
-func chunkLayout(b []byte, start int64, f Format) layout {
+// size, and the offset more. The sample data stops at tail, where the
+// tags at the end of the file start: a chunk that runs past it is cut
+// there.
+func chunkLayout(b []byte, start, tail int64, f Format) layout {
 	l := layout{format: f}
 	size := int64(len(b))
 	u32 := binary.BigEndian.Uint32
@@ -223,8 +226,8 @@ func chunkLayout(b []byte, start int64, f Format) layout {
 			continue
 		}
 		end := data + n
-		if end > size {
-			end = size
+		if end > tail {
+			end = tail
 			l.flags |= Truncated
 		}
 		if f == AIFF {

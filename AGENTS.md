@@ -50,7 +50,8 @@ rules for changing it.
    searches again. The first frame after a sync is left out when it holds a
    Xing, Info or VBRI tag.
 4. MP4: every top-level `mdat` box's payload; a broken box before the first
-   `mdat` is `ErrDamaged`. WAV, AIFF: the first sample data chunk.
+   `mdat` is `ErrDamaged`. WAV, AIFF: the first sample data chunk, cut where
+   the tags at the end start.
 5. Nothing left to hash is `ErrNoAudio`, never a digest.
 
 The info frame is left out rather than hashed with fields zeroed: it holds

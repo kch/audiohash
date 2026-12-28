@@ -9,9 +9,9 @@
 // (Xing, Info or VBRI) and without bytes that aren't frames; for MP4 the
 // payload of each mdat box; for FLAC everything after the metadata
 // blocks but tags; for WAV the data chunk's payload, for AIFF the SSND
-// chunk's sample data. Two files with the same audio bytes have the same
-// hash; a re-encode does not, since its bytes differ. A file with no
-// audio bytes has no hash (ErrNoAudio).
+// chunk's sample data, up to the tags at the end. Two files with the
+// same audio bytes have the same hash; a re-encode does not, since its
+// bytes differ. A file with no audio bytes has no hash (ErrNoAudio).
 //
 // The package only reads. Its functions never print, exit or read stdin.
 package audiohash

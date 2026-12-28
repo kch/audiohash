@@ -423,3 +423,31 @@ func TestMP4BrokenBox(t *testing.T) {
 		t.Errorf("broken after mdat: %+v", got)
 	}
 }
+
+// A WAV or AIFF audio chunk that claims more than the file holds stops
+// where the tags at the end start: a tag appended there is left out.
+func TestChunkOverrun(t *testing.T) {
+	le, be := binary.LittleEndian, binary.BigEndian
+	samples := frames(9, 4)
+	fmtChunk := chunk(le, "fmt ", make([]byte, 16))
+	// A data chunk header claiming 1000 bytes more than follow.
+	data := join([]byte("data"), le.AppendUint32(nil, uint32(len(samples)+1000)), samples)
+	wav := join([]byte("RIFF"), le.AppendUint32(nil, uint32(4+len(fmtChunk)+len(data)+1000)), []byte("WAVE"), fmtChunk, data)
+	ssnd := join([]byte("SSND"), be.AppendUint32(nil, uint32(8+len(samples)+1000)), make([]byte, 8), samples)
+	comm := chunk(be, "COMM", make([]byte, 18))
+	aiff := join([]byte("FORM"), be.AppendUint32(nil, uint32(4+len(comm)+len(ssnd)+1000)), []byte("AIFF"), comm, ssnd)
+	want := hash(t, samples)
+	for name, file := range map[string][]byte{
+		"WAV":               wav,
+		"WAV, ID3v1":        join(wav, v1("One")),
+		"WAV, APE, ID3v1":   join(wav, apeTag("Title", "Two"), v1("Two")),
+		"AIFF":              aiff,
+		"AIFF, ID3v1":       join(aiff, v1("Three")),
+		"AIFF, ID3v2.4 end": join(aiff, v24Appended(frame24("TIT2", "Four"))),
+	} {
+		got := hash(t, file)
+		if got.Digest != want.Digest || got.Size != int64(len(samples)) || got.Flags != audiohash.Truncated {
+			t.Errorf("%s: %+v, want %v", name, got, want.Digest)
+		}
+	}
+}
