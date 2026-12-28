@@ -36,12 +36,12 @@ each is an error, "no audio".
 Errors go to stderr, and the other files are still read. The exit status is
 0 when every file was hashed, 1 when a file holds no audio, 65 when one is
 in no format it reads or its structure is broken before any audio, 66 when
-one can't be opened, 74 when reading one or writing the output fails, 64
-for bad usage. When several things go wrong, the most serious wins, in the
-reverse of that order. A list on stdin is read whenever stdin isn't a
-terminal, so `audiohash </dev/null` reads an empty list and exits 0. With
-`-0` the list is NUL-separated and each path is taken whole; a list of
-lines drops a CRLF line end's carriage return.
+one can't be opened, 74 when reading one or writing the output fails, 70
+for a fault inside audiohash, 64 for bad usage. When several things go
+wrong, the most serious wins, in the reverse of that order. A list on stdin
+is read whenever stdin isn't a terminal, so `audiohash </dev/null` reads an
+empty list and exits 0. With `-0` the list is NUL-separated and each path
+is taken whole; a list of lines drops a CRLF line end's carriage return.
 
 ## What counts as audio
 
@@ -146,8 +146,8 @@ bytes it skipped, and exactly which ranges it hashed.
 A `Result` holds the `Digest` (its algorithm, its bytes, `Hex()`, and
 `String()` with the prefix), the `Format`, the audio `Ranges` hashed and the
 `Flags`. Errors to test for with `errors.Is`: `ErrNoAudio`,
-`ErrUnknownFormat`, `ErrDamaged` and `ErrNotRegular`. The library never
-prints, exits or reads stdin.
+`ErrUnknownFormat`, `ErrDamaged`, `ErrNotRegular`, and `ErrInternal` for a
+fault inside the package. The library never prints, exits or reads stdin.
 
 ## License
 

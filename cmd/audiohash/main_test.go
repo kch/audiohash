@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -177,12 +178,13 @@ func TestExitStatus(t *testing.T) {
 		{audiohash.ErrNoAudio, exitNoAudio},
 		{audiohash.ErrDamaged, exitDataErr},
 		{audiohash.ErrUnknownFormat, exitDataErr},
+		{fmt.Errorf("x: %w: boom", audiohash.ErrInternal), exitSoftware},
 	} {
 		if got := exitFor(c.err); got != c.want {
 			t.Errorf("%v: %d, want %d", c.err, got, c.want)
 		}
 	}
-	if worse(exitNoAudio, exitDataErr) != exitDataErr {
+	if worse(exitSoftware, exitIOErr) != exitSoftware || worse(exitNoAudio, exitDataErr) != exitDataErr {
 		t.Errorf("ranking")
 	}
 }

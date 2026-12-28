@@ -217,6 +217,10 @@ var ErrNoAudio = errors.New("no audio")
 // what comes before it would stand for the whole file.
 var ErrDamaged = errors.New("damaged file structure")
 
+// ErrInternal is returned by File when finding or hashing the audio
+// failed in a way that is a fault of this package, not of the file.
+var ErrInternal = errors.New("internal error")
+
 // Bytes hashes the audio in b, a whole file, with alg. A file with no
 // audio gives ErrNoAudio, one in no format read ErrUnknownFormat.
 func Bytes(b []byte, alg Algorithm) (Result, error) {
@@ -244,6 +248,9 @@ func Bytes(b []byte, alg Algorithm) (Result, error) {
 // Sum hashes the audio in the size bytes r holds, with alg. It reads them
 // all into memory; File maps a file instead.
 func Sum(r io.ReaderAt, size int64, alg Algorithm) (Result, error) {
+	if size < 0 {
+		return Result{}, fmt.Errorf("audiohash: negative size %d", size)
+	}
 	b := make([]byte, size)
 	if _, err := io.ReadFull(io.NewSectionReader(r, 0, size), b); err != nil {
 		return Result{}, err

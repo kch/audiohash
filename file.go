@@ -8,6 +8,10 @@ import (
 	"runtime/debug"
 )
 
+// hashBytes is what File hashes a mapped file with: Bytes, a variable so
+// a test can make it panic.
+var hashBytes = Bytes
+
 // ErrNotRegular is returned by File for a path that isn't a regular file:
 // a directory, a device, a FIFO.
 var ErrNotRegular = errors.New("not a regular file")
@@ -18,7 +22,8 @@ var ErrNotRegular = errors.New("not a regular file")
 //
 // A file that can't be opened gives an *fs.PathError with Op "stat" or
 // "open" (wrapping ErrNotRegular for one that isn't a regular file); one
-// that can't be read, Op "read". Every error names the path.
+// that can't be read, Op "read". A panic inside the package gives
+// ErrInternal. Every error names the path.
 func File(path string, alg Algorithm) (res Result, err error) {
 	// Stat before opening: opening a FIFO blocks until a writer appears.
 	if st, err := os.Stat(path); err != nil {
@@ -41,14 +46,22 @@ func File(path string, alg Algorithm) (res Result, err error) {
 	}
 	defer unmap()
 	// A mapped file that shrinks or fails to read under it faults on
-	// access; this turns the fault into a panic recovered as an error.
+	// access; this turns the fault into a panic recovered as an error. A
+	// memory fault's panic value has an Addr method; any other panic is a
+	// bug here, not a read error.
 	defer debug.SetPanicOnFault(debug.SetPanicOnFault(true))
 	defer func() {
-		if p := recover(); p != nil {
-			res, err = Result{}, &fs.PathError{Op: "read", Path: path, Err: fmt.Errorf("fault reading the mapped file: %v", p)}
+		p := recover()
+		if p == nil {
+			return
 		}
+		if _, fault := p.(interface{ Addr() uintptr }); fault {
+			res, err = Result{}, &fs.PathError{Op: "read", Path: path, Err: fmt.Errorf("fault reading the mapped file: %v", p)}
+			return
+		}
+		res, err = Result{}, fmt.Errorf("%s: %w: %v", path, ErrInternal, p)
 	}()
-	res, err = Bytes(b, alg)
+	res, err = hashBytes(b, alg)
 	if err != nil {
 		return Result{}, fmt.Errorf("%s: %w", path, err)
 	}

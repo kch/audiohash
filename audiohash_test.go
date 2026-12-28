@@ -594,6 +594,13 @@ func TestFLACTail(t *testing.T) {
 	}
 }
 
+// Sum refuses a negative size.
+func TestSumNegative(t *testing.T) {
+	if _, err := audiohash.Sum(bytes.NewReader(nil), -1, audiohash.XXH128); err == nil {
+		t.Errorf("no error")
+	}
+}
+
 // A last FLAC frame whose CRC-16 ends in a 0x00 byte is hashed whole,
 // with or without tags after it.
 func TestFLACZeroCRC(t *testing.T) {

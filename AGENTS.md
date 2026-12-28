@@ -78,6 +78,11 @@ region finder of the `tags` reader, plain Go with no Roc. `go.mod`
 requires a commit of 7A65; to work on both at once, add
 `replace github.com/kch/7A65 => ../7A65` locally and don't commit it.
 
+Known limit: `regions` copies each tag's bytes out of the file, though
+`File` has it mapped. A file with a huge tag (an ID3v2 tag may declare up
+to 256 MB) costs that much memory per worker. Fixing it means a regions
+API that hands back offsets alone.
+
 ## Building and testing
 
     go build ./cmd/audiohash

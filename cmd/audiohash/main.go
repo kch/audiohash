@@ -51,19 +51,21 @@ Errors go to stderr, one line per file, and the rest are still read.
 Exit status: 0 when every file was hashed, 1 when one holds no audio
 (tags alone, empty), 65 when one is in no format read or its structure
 is broken, 66 when one can't be opened, 74 when reading one or writing
-the output fails, 64 for bad usage; the most serious wins.
+the output fails, 70 for an internal error, 64 for bad usage; the most
+serious wins.
 `
 
 // Exit statuses: the BSD sysexits values, and 1 for a file with no audio,
 // which sysexits has no value for, the way grep exits 1 when it finds
 // nothing.
 const (
-	exitOK      = 0
-	exitNoAudio = 1  // a file holds no audio
-	exitUsage   = 64 // bad arguments
-	exitDataErr = 65 // a file in no format read, or with a broken structure
-	exitNoInput = 66 // a file can't be opened: missing, no permission, not a regular file
-	exitIOErr   = 74 // reading a file or writing the output failed
+	exitOK       = 0
+	exitNoAudio  = 1  // a file holds no audio
+	exitUsage    = 64 // bad arguments
+	exitDataErr  = 65 // a file in no format read, or with a broken structure
+	exitNoInput  = 66 // a file can't be opened: missing, no permission, not a regular file
+	exitSoftware = 70 // a fault inside audiohash
+	exitIOErr    = 74 // reading a file or writing the output failed
 )
 
 func main() {
@@ -164,6 +166,8 @@ func pathField(p string) string {
 func exitFor(err error) int {
 	var pe *fs.PathError
 	switch {
+	case errors.Is(err, audiohash.ErrInternal):
+		return exitSoftware
 	case errors.Is(err, audiohash.ErrNoAudio):
 		return exitNoAudio
 	case errors.Is(err, audiohash.ErrUnknownFormat), errors.Is(err, audiohash.ErrDamaged):
@@ -174,11 +178,11 @@ func exitFor(err error) int {
 	return exitIOErr
 }
 
-// worse is the more serious of two exit statuses: a read or write error
-// over a file that couldn't be opened over a file in no known format over
-// a file with no audio.
+// worse is the more serious of two exit statuses: an internal error over
+// a read or write error over a file that couldn't be opened over a file
+// in no known format over a file with no audio.
 func worse(a, b int) int {
-	rank := map[int]int{exitOK: 0, exitNoAudio: 1, exitDataErr: 2, exitNoInput: 3, exitIOErr: 4}
+	rank := map[int]int{exitOK: 0, exitNoAudio: 1, exitDataErr: 2, exitNoInput: 3, exitIOErr: 4, exitSoftware: 5}
 	if rank[b] > rank[a] {
 		return b
 	}
