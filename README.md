@@ -63,6 +63,29 @@ those takes a hash of the decoded audio or an acoustic fingerprint. So do
 files whose audio a tool changed in place, such as MP3Gain adjusting each
 frame's gain, and files that are damaged differently.
 
+## Compared with ffmpeg
+
+ffmpeg can hash audio too, two ways:
+
+- `ffmpeg -i FILE -map 0:a -c copy -f hash -` hashes the stored packets.
+  It's close to audiohash but not tag-proof: the MP3 info frame and the
+  gapless trim it applies can differ between retagged copies, so their
+  hashes can differ.
+- `ffmpeg -i FILE -map 0:a -f hash -` hashes the decoded audio. That is
+  stricter about sound and looser about bytes: copies whose bytes differ
+  in ways that don't change the sound hash the same. But it decodes every
+  file (tenths of a second each, against audiohash's disk speed), and
+  decoders aren't guaranteed to give the same samples across versions, so
+  stored hashes can drift.
+
+On 211 pairs of files from two real libraries, audiohash and the decoded
+hash agreed on 210; neither ever matched two files whose sound differs.
+Use audiohash as the fast pass over everything, the decoded hash for the
+pairs audiohash leaves open, and `ffmpeg -v error -i FILE -f null -` to
+find damage inside frames, which audiohash, reading only frame headers,
+doesn't see. audiohash adds what ffmpeg doesn't report: joined files, the
+bytes it skipped, and exactly which ranges it hashed.
+
 ## As a Go library
 
     import "github.com/kch/audiohash"
