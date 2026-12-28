@@ -477,3 +477,106 @@ func TestJoinedStreams(t *testing.T) {
 		}
 	}
 }
+
+// flacFrame is a FLAC frame of 4096 stereo 16-bit samples at 44.1 kHz,
+// numbered n (under 128), its subframes n bytes of random data from
+// seed, with a valid CRC-8 and CRC-16.
+func flacFrame(seed uint64, n, size int) []byte {
+	r := rand.New(rand.NewPCG(seed, uint64(n)))
+	f := []byte{0xFF, 0xF8, 0xC9, 0x18, byte(n)}
+	f = append(f, byte(testCRC(f, 8, 0x07)))
+	for range size {
+		f = append(f, byte(r.Uint32()))
+	}
+	c := testCRC(f, 16, 0x8005)
+	return append(f, byte(c>>8), byte(c))
+}
+
+// flacFrames is n FLAC frames from seed, of varied sizes.
+func flacFrames(seed uint64, n int) []byte {
+	var b []byte
+	for i := range n {
+		b = append(b, flacFrame(seed, i, 900+i*37)...)
+	}
+	return b
+}
+
+// testCRC is a CRC of the given width and polynomial, most significant
+// bit first, from 0, bit by bit.
+func testCRC(b []byte, width int, poly uint32) uint32 {
+	var c uint32
+	top := uint32(1) << (width - 1)
+	mask := top<<1 - 1
+	for _, x := range b {
+		c ^= uint32(x) << (width - 8)
+		for range 8 {
+			if c&top != 0 {
+				c = c<<1 ^ poly
+			} else {
+				c <<= 1
+			}
+			c &= mask
+		}
+	}
+	return c
+}
+
+// A FLAC file's audio ends with its last whole frame: tag leftovers and
+// zeros after it are left out, and a last frame cut short too.
+func TestFLACTail(t *testing.T) {
+	audio := flacFrames(3, 12)
+	head := join([]byte("fLaC"), flacBlock(0, false, make([]byte, 34)), flacBlock(4, true, []byte("TITLE=A")))
+	want := hash(t, join(head, audio))
+	if want.Size != int64(len(audio)) || want.Flags != 0 {
+		t.Fatalf("%+v", want)
+	}
+	last := flacFrame(3, 12, 1200)
+	for _, c := range []struct {
+		name  string
+		file  []byte
+		flags audiohash.Flags
+	}{
+		{"ID3v1", join(head, audio, v1("T")), 0},
+		{"two ID3v1", join(head, audio, v1("Old"), v1("New")), audiohash.Junk},
+
+		{"APE leftovers, ID3v1", join(head, audio, []byte("APETAGEX\xd0\x07\x00\x00"), make([]byte, 20), v1("T")), audiohash.Junk},
+		{"cut last frame", join(head, audio, last[:600]), audiohash.Truncated},
+		{"cut last frame, ID3v1", join(head, audio, last[:600], v1("T")), audiohash.Truncated},
+	} {
+		got := hash(t, c.file)
+		if got.Digest != want.Digest || got.Flags != c.flags {
+			t.Errorf("%s: %v %d %v, want %v %d %v", c.name, got.Digest, got.Size, got.Flags, want.Digest, want.Size, c.flags)
+		}
+	}
+	// A zero byte right after the last frame reads the same as the last
+	// byte of a CRC ending in 0x00, and is kept.
+	zeros := hash(t, join(head, audio, make([]byte, 300)))
+	if one := hash(t, join(head, audio, []byte{0}, v1("T"))); zeros.Digest != one.Digest || zeros.Size != int64(len(audio)+1) || zeros.Flags != audiohash.Junk {
+		t.Errorf("zeros: %+v, want %+v", zeros, one)
+	}
+	if got := hash(t, join(head, audio, last)); got.Digest == want.Digest || got.Size != int64(len(audio)+len(last)) {
+		t.Errorf("a frame more: %+v", got)
+	}
+}
+
+// A last FLAC frame whose CRC-16 ends in a 0x00 byte is hashed whole,
+// with or without tags after it.
+func TestFLACZeroCRC(t *testing.T) {
+	head := join([]byte("fLaC"), flacBlock(0, true, make([]byte, 34)))
+	var last []byte
+	for size := 500; last == nil; size++ {
+		if f := flacFrame(4, 5, size); f[len(f)-1] == 0 {
+			last = f
+		}
+	}
+	audio := join(flacFrames(4, 5), last)
+	for name, file := range map[string][]byte{
+		"clean": join(head, audio),
+		"ID3v1": join(head, audio, v1("T")),
+		"APE":   join(head, audio, apeTag("Title", "T")),
+	} {
+		if got := hash(t, file); got.Size != int64(len(audio)) || got.Flags != 0 {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+}

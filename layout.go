@@ -72,8 +72,9 @@ func tailStart(tags []regions.Region, start, size int64) int64 {
 }
 
 // tagged is the layout of a format whose audio is whatever lies between
-// its tags, from 'from' on: MP3, kept to its MPEG frames, and FLAC. Tags
-// in the middle are looked for too: joined files have them.
+// its tags, from 'from' on: MP3, kept to its MPEG frames, and FLAC, kept
+// to where its last whole frame ends. Tags in the middle are looked for
+// too: joined files have them.
 func tagged(rd *bytes.Reader, b []byte, tags []regions.Region, from int64, f Format) (layout, error) {
 	mid, err := regions.MidTags(rd, int64(len(b)), tags)
 	if err != nil {
@@ -89,8 +90,10 @@ func tagged(rd *bytes.Reader, b []byte, tags []regions.Region, from int64, f For
 	}
 	var left int64
 	for _, g := range gaps {
-		if f != MP3 {
-			l.ranges = append(l.ranges, g)
+		if f == FLAC {
+			end, flags := flacEnd(b[g.Start:g.End])
+			l.ranges = append(l.ranges, Range{g.Start, g.Start + int64(end)})
+			l.flags |= flags
 			continue
 		}
 		rs, info, flags := walkFrames(b[g.Start:g.End], g.Start)

@@ -8,11 +8,11 @@
 // MP3 the MPEG frames between the tags, without an encoder's info frame
 // (Xing, Info or VBRI) wherever one sits and without bytes that aren't
 // frames; for MP4 the payload of each mdat box; for FLAC everything after
-// the metadata blocks but tags; for WAV the data chunk's payload, for
-// AIFF the SSND chunk's sample data, up to the tags at the end. Two files
-// with the same audio bytes have the same hash; a re-encode does not,
-// since its bytes differ. A file with no audio bytes has no hash
-// (ErrNoAudio).
+// the metadata blocks but tags, up to the end of the last whole frame;
+// for WAV the data chunk's payload, for AIFF the SSND chunk's sample
+// data, up to the tags at the end. Two files with the same audio bytes
+// have the same hash; a re-encode does not, since its bytes differ. A
+// file with no audio bytes has no hash (ErrNoAudio).
 //
 // The package only reads. Its functions never print, exit or read stdin.
 package audiohash
@@ -147,12 +147,13 @@ const (
 	// of the file, were left out: zeros or junk a tagger left.
 	Gap
 	// Junk: bytes after an MPEG frame that aren't frames or tags, between
-	// frames or after the last one, or an MP4 file's bytes past a broken
-	// box after its audio, were left out.
+	// frames or after the last one, bytes after a FLAC file's last whole
+	// frame, or an MP4 file's bytes past a broken box after its audio,
+	// were left out.
 	Junk
-	// Truncated: the last MPEG frame, or the audio chunk or box, runs past
-	// the end of the file, or into a tag. What is there is left out for
-	// MP3 and hashed for the others.
+	// Truncated: the last MPEG or FLAC frame, or the audio chunk or box,
+	// runs past the end of the file, or into a tag. What is there of a
+	// frame is left out; what is there of a chunk or box is hashed.
 	Truncated
 )
 

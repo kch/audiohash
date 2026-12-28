@@ -46,7 +46,14 @@ order.
   that can't be right before the first `mdat` hides where the audio is, and
   the file is an error ("damaged file structure"); after one, the boxes past
   it are junk.
-- **FLAC**: everything after the metadata blocks, but tags.
+- **FLAC**: everything after the metadata blocks, but tags, up to the end
+  of the last whole frame: tag leftovers or zeros after it, and a last frame
+  cut short, are left out. The first of those zeros is kept: it can't be
+  told apart from a frame whose CRC ends in a zero byte. A FLAC frame's
+  header doesn't give its length, so finding where it ends takes a CRC over
+  it; audiohash finds the end of the last frame that way and hashes the
+  bytes before it as they are, rather than walking every frame of the
+  stream.
 - **WAV**: the `data` chunk's payload. **AIFF**: the `SSND` chunk's samples.
   Either stops where the tags at the end of the file start, when the chunk
   claims more bytes than lie before them.
@@ -59,6 +66,7 @@ count as audio is listed here, with the files whose hash it changes:
 - An MP3 info frame after the first frame of a stream is left out, as the
   first one always was: files joined with nothing between them, or with
   frames before the encoder's info frame.
+- A FLAC file's bytes after its last whole frame are left out.
 - A WAV or AIFF audio chunk that runs past the start of the tags at the
   end is cut there.
 - A file with no audio has no hash, where it had the hash of no bytes.
@@ -72,8 +80,8 @@ find the audio, which tells you something about the file itself.
 | Flag | What it found | What it usually means |
 |---|---|---|
 | `gap` | bytes between a tag and the first MPEG frame | padding or junk a tagger left; harmless |
-| `junk` | bytes between or after the frames that aren't frames, or a broken MP4 box after the audio | leftovers, harmless when few; damage when the file is full of them |
-| `truncated` | the last frame or audio chunk runs past the end of the file, or into the tags at its end | for MP3, often just a cut last frame, milliseconds; for MP4, WAV and AIFF, or a big gap in length, an interrupted download or copy |
+| `junk` | bytes between or after the MP3 frames, or after the last FLAC frame, that aren't frames, or a broken MP4 box after the audio | leftovers, harmless when few; damage when the file is full of them |
+| `truncated` | the last frame or audio chunk runs past the end of the file, or into the tags at its end | for MP3 and FLAC, often just a cut last frame, milliseconds; for MP4, WAV and AIFF, or a big gap in length, an interrupted download or copy |
 | `joined` | a tag or an MP3 info frame in the middle of the audio, with audio before and after it | two files glued end to end: one file, two tracks |
 
 To list the files worth a look:

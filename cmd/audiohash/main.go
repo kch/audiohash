@@ -33,7 +33,7 @@ Flags:
   joined     a tag or an info frame in the middle of the audio, as in
              joined files
   gap        bytes before the first MPEG frame after a tag left out
-  junk       bytes between or after MPEG frames that aren't frames left out
+  junk       bytes that aren't frames, between or after them, left out
   truncated  the last frame or the audio chunk runs past the end
 
   -a ALG    hash algorithm: xxh128 (default) or sha256

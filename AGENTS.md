@@ -50,10 +50,18 @@ rules for changing it.
    searches again. Any frame that holds a Xing, Info or VBRI tag is left
    out. `joined` is raised for a mid tag or an info frame with hashed audio
    both before and after it.
-4. MP4: every top-level `mdat` box's payload; a broken box before the first
+4. FLAC (`flac.go`): each stretch ends where its last whole frame does.
+   A FLAC frame header has no length; a frame ends where the CRC-16 from
+   its header turns 0. The headers nearest the stretch's end are tried
+   (bounded: `flacTail`, `flacTries`) and the bytes after the last close
+   are junk, or a cut frame when a header starts them. The frames before
+   are not walked: that would take a CRC over every byte, and the leftovers
+   seen in real files sit after the last frame. With no frame found the
+   stretch is kept whole.
+5. MP4: every top-level `mdat` box's payload; a broken box before the first
    `mdat` is `ErrDamaged`. WAV, AIFF: the first sample data chunk, cut where
    the tags at the end start.
-5. Nothing left to hash is `ErrNoAudio`, never a digest.
+6. Nothing left to hash is `ErrNoAudio`, never a digest.
 
 The info frame is left out rather than hashed with fields zeroed: it holds
 no audio, and VBR repair tools add or rebuild it whole. Over 69 MP3 pairs
