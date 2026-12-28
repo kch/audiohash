@@ -47,8 +47,9 @@ rules for changing it.
    valid headers of one stream (same version, layer, sample rate) chain
    from it, or a shorter chain ends exactly at the stretch's end; after that
    each next header must be valid and of the same stream, or the walk
-   searches again. The first frame after a sync is left out when it holds a
-   Xing, Info or VBRI tag.
+   searches again. Any frame that holds a Xing, Info or VBRI tag is left
+   out. `joined` is raised for a mid tag or an info frame with hashed audio
+   both before and after it.
 4. MP4: every top-level `mdat` box's payload; a broken box before the first
    `mdat` is `ErrDamaged`. WAV, AIFF: the first sample data chunk, cut where
    the tags at the end start.

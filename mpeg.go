@@ -186,13 +186,16 @@ func isInfoFrame(frame []byte, h frameHeader) bool {
 }
 
 // walkFrames finds the MPEG audio frames in seg, a stretch of a file free
-// of tags that starts at base, and returns their ranges in the file. It
-// leaves out an encoder's info frame at the start of a stream, bytes
-// before the first frame (Gap), bytes that aren't frames after one
-// (Junk), and a last frame that runs past seg's end (Truncated).
-func walkFrames(seg []byte, base int64) (ranges []Range, flags Flags) {
+// of tags that starts at base, and returns their ranges in the file, and
+// those of the info frames it left out. It leaves out an encoder's info
+// frame wherever a frame sits, since two files joined end to end hold one
+// in the middle; bytes before the first frame (Gap); bytes that aren't
+// frames after one (Junk); and a last frame that runs past seg's end
+// (Truncated).
+func walkFrames(seg []byte, base int64) (ranges, info []Range, flags Flags) {
+	at := func(from, to int) Range { return Range{base + int64(from), base + int64(to)} }
 	add := func(from, to int) {
-		r := Range{base + int64(from), base + int64(to)}
+		r := at(from, to)
 		if n := len(ranges); n > 0 && ranges[n-1].End == r.Start {
 			ranges[n-1].End = r.End
 			return
@@ -207,34 +210,35 @@ func walkFrames(seg []byte, base int64) (ranges []Range, flags Flags) {
 		}
 	}
 	// walked: a frame was found in seg. synced: p is where the last frame
-	// ended, and stream is that frame's header. fresh: no frame was taken
-	// since the stream was found.
-	p, walked, synced, fresh := 0, false, false, false
+	// ended, and stream is that frame's header.
+	p, walked, synced := 0, false, false
 	var stream frameHeader
 	for p < len(seg) {
 		if synced {
 			h, ok := parseHeader(seg[p:])
 			if ok && h.sameStream(stream) {
 				if p+h.length > len(seg) {
-					return ranges, flags | Truncated
+					return ranges, info, flags | Truncated
 				}
-				if !fresh || !isInfoFrame(seg[p:p+h.length], h) {
+				if isInfoFrame(seg[p:p+h.length], h) {
+					info = append(info, at(p, p+h.length))
+				} else {
 					add(p, p+h.length)
 				}
-				p, walked, fresh = p+h.length, true, false
+				p, walked = p+h.length, true
 				continue
 			}
 		}
 		q := findSync(seg, p)
 		if q < 0 {
 			skip(walked)
-			return ranges, flags
+			return ranges, info, flags
 		}
 		if q > p {
 			skip(walked)
 		}
 		stream, _ = parseHeader(seg[q:])
-		p, synced, fresh = q, true, true
+		p, synced = q, true
 	}
-	return ranges, flags
+	return ranges, info, flags
 }

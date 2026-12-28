@@ -30,7 +30,8 @@ separated, or -) and the path. The hex is what xxh128sum or shasum -a 256
 print for the audio bytes alone.
 
 Flags:
-  joined     an ID3v2 tag in the middle of the audio, as in joined files
+  joined     a tag or an info frame in the middle of the audio, as in
+             joined files
   gap        bytes before the first MPEG frame after a tag left out
   junk       bytes between or after MPEG frames that aren't frames left out
   truncated  the last frame or the audio chunk runs past the end

@@ -451,3 +451,29 @@ func TestChunkOverrun(t *testing.T) {
 		}
 	}
 }
+
+// An info frame is left out wherever it sits: two streams joined end to
+// end hash the same with a tag between them or with nothing, and a join
+// shows as joined only with audio on both sides of it.
+func TestJoinedStreams(t *testing.T) {
+	a, b := frames(1, 20), frames(2, 20)
+	tag := v23Tag(frame23("TIT2", "Second"))
+	want := hash(t, join(a, b))
+	for _, c := range []struct {
+		name  string
+		file  []byte
+		flags audiohash.Flags
+	}{
+		{"cat", join(infoFrame(1), a, infoFrame(2), b), audiohash.Joined},
+		{"tag between", join(infoFrame(1), a, tag, infoFrame(2), b), audiohash.Joined},
+		{"tag, no info frames", join(a, tag, b), audiohash.Joined},
+		{"tag before the first frame", join([]byte("junk junk"), tag, a, b), audiohash.Gap},
+		{"tag after the last frame", join(a, b, tag, make([]byte, 50)), audiohash.Gap},
+		{"info frame last", join(a, b, infoFrame(3)), 0},
+	} {
+		got := hash(t, c.file)
+		if got.Digest != want.Digest || got.Flags != c.flags {
+			t.Errorf("%s: %v %v, want %v %v", c.name, got.Digest, got.Flags, want.Digest, c.flags)
+		}
+	}
+}

@@ -80,18 +80,22 @@ func tagged(rd *bytes.Reader, b []byte, tags []regions.Region, from int64, f For
 		return layout{}, err
 	}
 	l := layout{format: f}
-	if len(mid) > 0 {
-		l.flags |= Joined
-	}
 	gaps := between(append(slices.Clone(tags), mid...), from, int64(len(b)))
-	if f != MP3 {
-		l.ranges = gaps
-		return l, nil
+	// The spans in the middle of the audio that mark a join: tags, and
+	// for MP3 the info frames.
+	var joins []Range
+	for _, r := range mid {
+		joins = append(joins, Range{r.Offset, r.End()})
 	}
 	var left int64
 	for _, g := range gaps {
-		rs, flags := walkFrames(b[g.Start:g.End], g.Start)
+		if f != MP3 {
+			l.ranges = append(l.ranges, g)
+			continue
+		}
+		rs, info, flags := walkFrames(b[g.Start:g.End], g.Start)
 		l.ranges = append(l.ranges, rs...)
+		joins = append(joins, info...)
 		l.flags |= flags
 		left += g.Len()
 	}
@@ -99,8 +103,20 @@ func tagged(rd *bytes.Reader, b []byte, tags []regions.Region, from int64, f For
 	if len(l.ranges) == 0 && left > 0 {
 		return layout{}, ErrUnknownFormat
 	}
+	if slices.ContainsFunc(joins, func(j Range) bool { return splits(l.ranges, j) }) {
+		l.flags |= Joined
+	}
 	l.ranges = merged(l.ranges)
 	return l, nil
+}
+
+// splits reports whether audio comes both before and after j: a tag or
+// an info frame there is in the middle of the audio, not at its start or
+// end.
+func splits(audio []Range, j Range) bool {
+	before := slices.ContainsFunc(audio, func(r Range) bool { return r.End <= j.Start })
+	after := slices.ContainsFunc(audio, func(r Range) bool { return r.Start >= j.End })
+	return before && after
 }
 
 // between is the stretches from 'from' to size that no region covers.

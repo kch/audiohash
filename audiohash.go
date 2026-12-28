@@ -6,12 +6,13 @@
 //
 // The audio bytes are the bytes left once every tag is taken out: for
 // MP3 the MPEG frames between the tags, without an encoder's info frame
-// (Xing, Info or VBRI) and without bytes that aren't frames; for MP4 the
-// payload of each mdat box; for FLAC everything after the metadata
-// blocks but tags; for WAV the data chunk's payload, for AIFF the SSND
-// chunk's sample data, up to the tags at the end. Two files with the
-// same audio bytes have the same hash; a re-encode does not, since its
-// bytes differ. A file with no audio bytes has no hash (ErrNoAudio).
+// (Xing, Info or VBRI) wherever one sits and without bytes that aren't
+// frames; for MP4 the payload of each mdat box; for FLAC everything after
+// the metadata blocks but tags; for WAV the data chunk's payload, for
+// AIFF the SSND chunk's sample data, up to the tags at the end. Two files
+// with the same audio bytes have the same hash; a re-encode does not,
+// since its bytes differ. A file with no audio bytes has no hash
+// (ErrNoAudio).
 //
 // The package only reads. Its functions never print, exit or read stdin.
 package audiohash
@@ -138,8 +139,9 @@ func (f Format) String() string {
 type Flags uint8
 
 const (
-	// Joined: an ID3v2 tag sits in the middle of the audio, as in files
-	// joined end to end. The tag is left out like any other.
+	// Joined: a tag, or an MPEG info frame, sits in the middle of the
+	// audio, with audio before and after it, as in files joined end to
+	// end. It is left out like any other.
 	Joined Flags = 1 << iota
 	// Gap: bytes before the first MPEG frame after a tag, or at the start
 	// of the file, were left out: zeros or junk a tagger left.
