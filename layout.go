@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/binary"
+	"fmt"
 	"slices"
 
 	"github.com/kch/7A65/regions"
@@ -36,7 +37,7 @@ func layoutOf(b []byte) (layout, error) {
 	}
 	switch {
 	case at(start+4, "ftyp"):
-		return mp4Layout(b, start, tailStart(tags, start, size)), nil
+		return mp4Layout(b, start, tailStart(tags, start, size))
 	case at(start, "RIFF") && at(start+8, "WAVE"):
 		return chunkLayout(b, start, WAV), nil
 	case at(start, "FORM") && (at(start+8, "AIFF") || at(start+8, "AIFC")):
@@ -93,8 +94,7 @@ func tagged(rd *bytes.Reader, b []byte, tags []regions.Region, from int64, f For
 		l.flags |= flags
 		left += g.Len()
 	}
-	// Bytes outside any tag but no frames in them: not MPEG audio. A file
-	// of tags alone is taken for MP3 with no audio.
+	// Bytes outside any tag but no frames in them: not MPEG audio.
 	if len(l.ranges) == 0 && left > 0 {
 		return layout{}, ErrUnknownFormat
 	}
@@ -146,40 +146,53 @@ const (
 // mp4Layout is the payload of every top-level mdat box, the audio data,
 // walking the boxes from start to end, where the tags at the end start.
 // The rest of an MP4 file is boxes describing it, the tags among them,
-// and the sample tables, whose chunk offsets move when the tags grow.
-func mp4Layout(b []byte, start, end int64) layout {
+// and the sample tables, whose chunk offsets move when the tags grow. A
+// box whose size can't be right ends the walk, since where the next box
+// starts is then unknown: past an mdat box it is junk, before any it is
+// ErrDamaged.
+func mp4Layout(b []byte, start, end int64) (layout, error) {
 	l := layout{format: MP4}
 	size := int64(len(b))
+	mdats := 0
+	broken := func(kind string, off int64) (layout, error) {
+		if mdats == 0 {
+			return layout{}, fmt.Errorf("%w: MP4 box %q at %d has a broken size, before any mdat box", ErrDamaged, kind, off)
+		}
+		return l.with(Junk), nil
+	}
 	for off := start; off+boxHeader <= end; {
 		n, header := int64(binary.BigEndian.Uint32(b[off:])), int64(boxHeader)
+		kind := string(b[off+4 : off+8])
 		switch n {
 		case sizeIsLarge:
 			if off+largeBoxHeader > size {
-				return l.with(Junk)
+				return broken(kind, off)
 			}
 			big := binary.BigEndian.Uint64(b[off+boxHeader:])
 			n, header = int64(min(big, uint64(size))), largeBoxHeader
 		case sizeToEnd:
 			n = end - off
 		}
-		kind := string(b[off+4 : off+8])
 		if n < header {
-			return l.with(Junk)
+			return broken(kind, off)
 		}
 		if off+n > end {
 			if kind != "mdat" {
-				return l.with(Junk)
+				return broken(kind, off)
 			}
 			l = l.with(Truncated)
 			n = end - off
 		}
-		if kind == "mdat" && n > header {
-			l.ranges = append(l.ranges, Range{off + header, off + n})
+		if kind == "mdat" {
+			mdats++
+			if n > header {
+				l.ranges = append(l.ranges, Range{off + header, off + n})
+			}
 		}
 		off += n
 	}
 	l.ranges = merged(l.ranges)
-	return l
+	return l, nil
 }
 
 // with is l with flags added.

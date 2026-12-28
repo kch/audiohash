@@ -10,7 +10,8 @@
 // payload of each mdat box; for FLAC everything after the metadata
 // blocks but tags; for WAV the data chunk's payload, for AIFF the SSND
 // chunk's sample data. Two files with the same audio bytes have the same
-// hash; a re-encode does not, since its bytes differ.
+// hash; a re-encode does not, since its bytes differ. A file with no
+// audio bytes has no hash (ErrNoAudio).
 //
 // The package only reads. Its functions never print, exit or read stdin.
 package audiohash
@@ -145,21 +146,19 @@ const (
 	Gap
 	// Junk: bytes after an MPEG frame that aren't frames or tags, between
 	// frames or after the last one, or an MP4 file's bytes past a broken
-	// box, were left out.
+	// box after its audio, were left out.
 	Junk
 	// Truncated: the last MPEG frame, or the audio chunk or box, runs past
 	// the end of the file, or into a tag. What is there is left out for
 	// MP3 and hashed for the others.
 	Truncated
-	// NoAudio: nothing was left to hash.
-	NoAudio
 )
 
 // flagNames gives each flag's name, in the order String lists them.
 var flagNames = []struct {
 	flag Flags
 	name string
-}{{Joined, "joined"}, {Gap, "gap"}, {Junk, "junk"}, {Truncated, "truncated"}, {NoAudio, "no-audio"}}
+}{{Joined, "joined"}, {Gap, "gap"}, {Junk, "junk"}, {Truncated, "truncated"}}
 
 // Has reports whether every flag in g is set in f.
 func (f Flags) Has(g Flags) bool { return f&g == g }
@@ -200,7 +199,21 @@ type Result struct {
 // read: no MPEG frames, no MP4, FLAC, WAV or AIFF structure.
 var ErrUnknownFormat = errors.New("unknown audio format")
 
-// Bytes hashes the audio in b, a whole file, with alg.
+// ErrNoAudio is returned for a file in a format read that holds no audio
+// once its tags are left out: an empty file, a file of tags alone, an MP4
+// file with no mdat box, a WAV or AIFF file with no sample data, a FLAC
+// file of metadata alone. Such files have no hash: a hash of nothing would
+// make them all equal.
+var ErrNoAudio = errors.New("no audio")
+
+// ErrDamaged is returned for a file whose structure breaks before any of
+// its audio is found, such as an MP4 box with an impossible size before
+// the first mdat box: the audio past it can't be found, and a hash of
+// what comes before it would stand for the whole file.
+var ErrDamaged = errors.New("damaged file structure")
+
+// Bytes hashes the audio in b, a whole file, with alg. A file with no
+// audio gives ErrNoAudio, one in no format read ErrUnknownFormat.
 func Bytes(b []byte, alg Algorithm) (Result, error) {
 	h, err := alg.streamHash()
 	if err != nil {
@@ -216,7 +229,7 @@ func Bytes(b []byte, alg Algorithm) (Result, error) {
 		res.Size += r.Len()
 	}
 	if res.Size == 0 {
-		res.Flags |= NoAudio
+		return Result{}, ErrNoAudio
 	}
 	res.Digest.alg = alg
 	copy(res.Digest.sum[:], h.Sum(nil))

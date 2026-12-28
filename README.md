@@ -19,9 +19,17 @@ arguments it reads a list from stdin, one per line or NUL-separated:
 `-j N` reads N files at once (8 by default). The hex after the prefix is what
 `xxh128sum` or `shasum -a 256` print for the audio bytes alone.
 
+A file with no audio has no hash: an empty file, a file of tags alone, an
+MP4 file with no `mdat` box, a WAV or AIFF file with no sample data, a FLAC
+file of metadata alone. A hash of nothing would make all of them equal, so
+each is an error, "no audio".
+
 Errors go to stderr, and the other files are still read. The exit status is
-0 when every file was hashed, 65 when a file is in no format it reads, 66
-when one can't be opened, 74 when reading one fails, 64 for bad usage.
+0 when every file was hashed, 1 when a file holds no audio, 65 when one is
+in no format it reads or its structure is broken before any audio, 66 when
+one can't be opened, 74 when reading one fails, 64 for bad usage. When
+several things go wrong, the most serious wins, in the reverse of that
+order.
 
 ## What counts as audio
 
@@ -33,9 +41,19 @@ when one can't be opened, 74 when reading one fails, 64 for bad usage.
   cut short, and the encoder's info frame (Xing, Info or VBRI), which holds
   no audio and which repair and gain tools rewrite.
 - **MP4**: the payload of every `mdat` box. Tags live in `moov`, along with
-  sample tables whose offsets move when the tags grow.
+  sample tables whose offsets move when the tags grow. A box with a size
+  that can't be right before the first `mdat` hides where the audio is, and
+  the file is an error ("damaged file structure"); after one, the boxes past
+  it are junk.
 - **FLAC**: everything after the metadata blocks, but tags.
 - **WAV**: the `data` chunk's payload. **AIFF**: the `SSND` chunk's samples.
+
+### Changes to what counts as audio
+
+A hash means the same thing in every version, so a change to which bytes
+count as audio is listed here, with the files whose hash it changes:
+
+- A file with no audio has no hash, where it had the hash of no bytes.
 
 ## Flags
 
@@ -46,14 +64,13 @@ find the audio, which tells you something about the file itself.
 | Flag | What it found | What it usually means |
 |---|---|---|
 | `gap` | bytes between a tag and the first MPEG frame | padding or junk a tagger left; harmless |
-| `junk` | bytes between or after the frames that aren't frames, or a broken MP4 box | leftovers, harmless when few; damage when the file is full of them |
+| `junk` | bytes between or after the frames that aren't frames, or a broken MP4 box after the audio | leftovers, harmless when few; damage when the file is full of them |
 | `truncated` | the last frame or audio chunk runs past the end of the file | for MP3, often just a cut last frame, milliseconds; for MP4, WAV and AIFF, or a big gap in length, an interrupted download or copy |
 | `joined` | an ID3v2 tag in the middle of the audio | two files glued end to end: one file, two tracks |
-| `no-audio` | nothing left once the tags are out | a file of tags only |
 
 To list the files worth a look:
 
-    fd -e mp3 | audiohash | awk -F'\t' '$3 ~ /truncated|joined|no-audio/'
+    fd -e mp3 | audiohash | awk -F'\t' '$3 ~ /truncated|joined/'
 
 ## What it can't catch
 
@@ -100,7 +117,9 @@ bytes it skipped, and exactly which ranges it hashed.
 `Bytes` hashes a file already in memory, `Sum` one behind an `io.ReaderAt`.
 A `Result` holds the `Digest` (its algorithm, its bytes, `Hex()`, and
 `String()` with the prefix), the `Format`, the audio `Ranges` hashed and the
-`Flags`. The library never prints, exits or reads stdin.
+`Flags`. Errors to test for with `errors.Is`: `ErrNoAudio`,
+`ErrUnknownFormat`, `ErrDamaged` and `ErrNotRegular`. The library never
+prints, exits or reads stdin.
 
 ## License
 

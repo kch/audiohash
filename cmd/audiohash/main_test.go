@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/kch/audiohash"
 )
 
 // mp3 is a file of n MPEG-1 layer III frames at 128 kbit/s, 44.1 kHz,
@@ -76,4 +78,37 @@ func TestRun(t *testing.T) {
 	if code := run(nil, strings.NewReader(""), &out, &errs); code != 0 {
 		t.Errorf("empty list: exit %d", code)
 	}
+}
+
+// Each kind of failure has its own exit status.
+func TestExitStatus(t *testing.T) {
+	dir := t.TempDir()
+	tagsOnly := write(t, dir, "tags.mp3", v1Tag())
+	empty := write(t, dir, "empty.mp3", nil)
+	var out, errs bytes.Buffer
+	if code := run([]string{tagsOnly, empty}, nil, &out, &errs); code != exitNoAudio || out.Len() > 0 || strings.Count(errs.String(), "no audio") != 2 {
+		t.Errorf("no audio: exit %d, %q %q", code, out.String(), errs.String())
+	}
+	for _, c := range []struct {
+		err  error
+		want int
+	}{
+		{audiohash.ErrNoAudio, exitNoAudio},
+		{audiohash.ErrDamaged, exitDataErr},
+		{audiohash.ErrUnknownFormat, exitDataErr},
+	} {
+		if got := exitFor(c.err); got != c.want {
+			t.Errorf("%v: %d, want %d", c.err, got, c.want)
+		}
+	}
+	if worse(exitNoAudio, exitDataErr) != exitDataErr {
+		t.Errorf("ranking")
+	}
+}
+
+// v1Tag is an ID3v1 tag, a file of tags alone.
+func v1Tag() []byte {
+	b := make([]byte, 128)
+	copy(b, "TAG")
+	return b
 }

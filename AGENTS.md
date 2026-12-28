@@ -10,7 +10,10 @@ rules for changing it.
   working on it may write to, move or delete anything in a music library.
   Music archives may be mounted read-only; test on synthetic fixtures.
 - Report, don't guess. A file in no format read is an error
-  (`ErrUnknownFormat`), not a hash of whatever bytes it holds.
+  (`ErrUnknownFormat`), not a hash of whatever bytes it holds; so is a file
+  with no audio (`ErrNoAudio`), and an MP4 file broken before its audio
+  (`ErrDamaged`): a hash of nothing, or of part of a file, would match
+  files that differ.
 - A hash means the same thing in every version. Changing which bytes count
   as audio changes every hash stored anywhere: it needs a reason strong
   enough for that, and a line in the README.
@@ -46,8 +49,9 @@ rules for changing it.
    each next header must be valid and of the same stream, or the walk
    searches again. The first frame after a sync is left out when it holds a
    Xing, Info or VBRI tag.
-4. MP4: every top-level `mdat` box's payload. WAV, AIFF: the first sample
-   data chunk.
+4. MP4: every top-level `mdat` box's payload; a broken box before the first
+   `mdat` is `ErrDamaged`. WAV, AIFF: the first sample data chunk.
+5. Nothing left to hash is `ErrNoAudio`, never a digest.
 
 The info frame is left out rather than hashed with fields zeroed: it holds
 no audio, and VBR repair tools add or rebuild it whole. Over 69 MP3 pairs

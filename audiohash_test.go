@@ -236,9 +236,6 @@ func TestMP4(t *testing.T) {
 	if got := hash(t, join(ftyp, moov("A"), box("mdat", frames(6, 10)))); got.Digest == want.Digest {
 		t.Errorf("other audio: same digest")
 	}
-	if got := hash(t, join(ftyp, moov("A"))); !got.Flags.Has(audiohash.NoAudio) {
-		t.Errorf("no mdat: flags %v", got.Flags)
-	}
 }
 
 func flacBlock(kind byte, last bool, body []byte) []byte {
@@ -307,16 +304,10 @@ func TestWAVAndAIFF(t *testing.T) {
 	}
 }
 
-// A file in no format read is an error; a file of tags alone has no audio.
-func TestUnknownAndEmpty(t *testing.T) {
+// A file in no format read is an error.
+func TestUnknown(t *testing.T) {
 	if _, err := audiohash.Bytes(join([]byte("OggS"), make([]byte, 5000)), audiohash.XXH128); !errors.Is(err, audiohash.ErrUnknownFormat) {
 		t.Errorf("Ogg: %v", err)
-	}
-	for name, file := range map[string][]byte{"tags alone": join(v23Tag(frame23("TIT2", "T")), v1("T")), "empty": nil} {
-		r, err := audiohash.Bytes(file, audiohash.XXH128)
-		if err != nil || !r.Flags.Has(audiohash.NoAudio) || r.Size != 0 {
-			t.Errorf("%s: %+v %v", name, r, err)
-		}
 	}
 }
 
@@ -359,8 +350,8 @@ func TestMatchesSumTools(t *testing.T) {
 // Digests of different algorithms never compare equal, and the names
 // parse back.
 func TestAlgorithms(t *testing.T) {
-	a, _ := audiohash.Bytes(nil, audiohash.XXH128)
-	b, _ := audiohash.Bytes(nil, audiohash.SHA256)
+	a, _ := audiohash.Bytes(frames(1, 3), audiohash.XXH128)
+	b, _ := audiohash.Bytes(frames(1, 3), audiohash.SHA256)
 	if a.Digest == b.Digest || a.Digest.Algorithm() != audiohash.XXH128 || b.Digest.Algorithm() != audiohash.SHA256 {
 		t.Errorf("%v %v", a.Digest, b.Digest)
 	}
@@ -372,7 +363,7 @@ func TestAlgorithms(t *testing.T) {
 	if _, err := audiohash.ParseAlgorithm("md5"); err == nil {
 		t.Errorf("md5 parsed")
 	}
-	if _, err := audiohash.Bytes(nil, audiohash.Algorithm(9)); err == nil {
+	if _, err := audiohash.Bytes(frames(1, 3), audiohash.Algorithm(9)); err == nil {
 		t.Errorf("algorithm 9 hashed")
 	}
 }
@@ -393,5 +384,42 @@ func TestFileErrors(t *testing.T) {
 	}
 	if _, err := audiohash.File(ogg, audiohash.XXH128); !errors.Is(err, audiohash.ErrUnknownFormat) || !strings.Contains(err.Error(), ogg) {
 		t.Errorf("ogg: %v", err)
+	}
+}
+
+// A file with no audio has no hash: hashes of nothing would all be equal.
+func TestNoAudio(t *testing.T) {
+	le, be := binary.LittleEndian, binary.BigEndian
+	ftyp := box("ftyp", []byte("M4A \x00\x00\x00\x00"))
+	for name, file := range map[string][]byte{
+		"empty":               nil,
+		"tags alone":          join(v23Tag(frame23("TIT2", "T")), v1("T")),
+		"MP4 with no mdat":    join(ftyp, box("moov", box("mvhd", make([]byte, 100)))),
+		"WAV with no data":    chunk(le, "RIFF", join([]byte("WAVE"), chunk(le, "fmt ", make([]byte, 16)))),
+		"AIFF with no SSND":   chunk(be, "FORM", join([]byte("AIFF"), chunk(be, "COMM", make([]byte, 18)))),
+		"FLAC metadata alone": join([]byte("fLaC"), flacBlock(0, true, make([]byte, 34))),
+	} {
+		if r, err := audiohash.Bytes(file, audiohash.XXH128); !errors.Is(err, audiohash.ErrNoAudio) {
+			t.Errorf("%s: %+v %v", name, r, err)
+		}
+	}
+}
+
+// An MP4 box with a size that can't be right hides where the boxes after
+// it start: before any mdat box the file has no hash, since what comes
+// before the break isn't the whole audio; after one, the audio found is
+// hashed and the rest flagged as junk.
+func TestMP4BrokenBox(t *testing.T) {
+	ftyp := box("ftyp", []byte("M4A \x00\x00\x00\x00"))
+	broken := []byte{0, 0, 0, 4, 'f', 'r', 'e', 'e'}
+	for _, audio := range [][]byte{frames(1, 10), frames(2, 10)} {
+		if r, err := audiohash.Bytes(join(ftyp, broken, box("mdat", audio)), audiohash.XXH128); !errors.Is(err, audiohash.ErrDamaged) {
+			t.Errorf("broken before mdat: %+v %v", r, err)
+		}
+	}
+	audio := frames(1, 10)
+	want := hash(t, join(ftyp, box("mdat", audio)))
+	if got := hash(t, join(ftyp, box("mdat", audio), broken)); got.Digest != want.Digest || got.Flags != audiohash.Junk {
+		t.Errorf("broken after mdat: %+v", got)
 	}
 }
